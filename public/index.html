@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN" ng-app="stockMonitorApp">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stock Monitor - 实时股票监控</title>
+  <script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.1/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f7fa; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    h1 { text-align: center; color: #2c3e50; margin-bottom: 20px; }
+    .card { background: white; border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+    h2 { color: #333; font-size: 1.2rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+    th { background: #f8f9fa; font-weight: 600; }
+    tr:hover { background: #f8f9fa; }
+    .form-group { margin-bottom: 15px; }
+    label { display: block; margin-bottom: 5px; color: #555; }
+    input { 
+      width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px;
+      font-size: 16px;
+    }
+    .btn { 
+      padding: 10px 20px; border: none; border-radius: 6px; cursor: pointer; font-size: 16px;
+      transition: background 0.3s;
+    }
+    .btn-primary { background: #2c3e50; color: white; }
+    .btn-primary:hover { background: #1a252f; }
+    .btn-toggle { 
+      padding: 6px 12px; font-size: 14px;
+    }
+    .btn-watching { background: #27ae60; color: white; }
+    .btn-not-watching { background: #95a5a6; color: white; }
+    .positive { color: #27ae60; font-weight: bold; }
+    .negative { color: #e74c3c; font-weight: bold; }
+    .change-badge {
+      display: inline-block;
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 0.9rem;
+    }
+    .search-box { margin-bottom: 20px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 8px;
+      border-radius: 12px;
+      font-size: 0.8rem;
+      background: #e3f2fd;
+      color: #1976d2;
+    }
+  </style>
+</head>
+<body ng-controller="MainController">
+  <div class="container">
+    <h1>📈 Stock Monitor 实时股票监控</h1>
+
+    <div class="card">
+      <h2>搜索添加股票</h2>
+      <div class="form-group search-box">
+        <label>搜索股票</label>
+        <input type="text" ng-model="searchQuery" placeholder="输入代码或名称搜索" ng-keyup="searchStocks()">
+        <div ng-if="searchResults.length > 0" style="margin-top: 10px;">
+          <span class="badge" ng-repeat="stock in searchResults">
+            {{stock.symbol}} {{stock.name}} 
+            <button 
+              ng-click="addStock(stock)" 
+              style="margin-left: 8px; padding: 2px 6px; cursor: pointer;">
+              +
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>监控列表 (实时更新)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>代码</th>
+            <th>名称</th>
+            <th>当前价</th>
+            <th>涨跌</th>
+            <th>涨跌幅</th>
+            <th>最高</th>
+            <th>最低</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr ng-repeat="stock in watchingStocks">
+            <td><strong>{{stock.symbol}}</strong></td>
+            <td>{{stock.name}}</td>
+            <td><strong>{{stock.currentPrice | currency}}</strong></td>
+            <td>
+              <span class="change-badge" ng-class="stock.change >= 0 ? 'positive' : 'negative'">
+                {{stock.change >= 0 ? '+' : ''}}{{stock.change | number:1.2}}
+              </span>
+            </td>
+            <td>
+              <span class="change-badge" ng-class="stock.changePercent >= 0 ? 'positive' : 'negative'">
+                {{stock.changePercent >= 0 ? '+' : ''}}{{stock.changePercent | number:1.2}}%
+              </span>
+            </td>
+            <td>{{stock.high | currency}}</td>
+            <td>{{stock.low | currency}}</td>
+            <td>
+              <button 
+                class="btn btn-toggle {{stock.isWatching ? 'btn-watching' : 'btn-not-watching'}}" 
+                ng-click="toggleWatch(stock)">
+                {{stock.isWatching ? '监控中' : '未监控'}}
+              </button>
+            </td>
+          </tr>
+          <tr ng-if="watchingStocks.length === 0">
+            <td colspan="8" style="text-align: center; color: #999;">
+              暂无监控股票，搜索添加开始监控
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>全部股票</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>代码</th>
+            <th>名称</th>
+            <th>交易所</th>
+            <th>当前价</th>
+            <th>涨跌</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr ng-repeat="stock in allStocks">
+            <td>{{stock.symbol}}</td>
+            <td>{{stock.name}}</td>
+            <td>{{stock.exchange}}</td>
+            <td>{{stock.currentPrice | currency}}</td>
+            <td>
+              <span ng-class="stock.change >= 0 ? 'positive' : 'negative'">
+                {{stock.changePercent >= 0 ? '+' : ''}}{{stock.changePercent | number:1.2}}%
+              </span>
+            </td>
+            <td>
+              <button 
+                class="btn btn-toggle {{stock.isWatching ? 'btn-watching' : 'btn-not-watching'}}" 
+                ng-click="toggleWatch(stock)">
+                {{stock.isWatching ? '移除监控' : '添加监控'}}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+  angular.module('stockMonitorApp', [])
+    .controller('MainController', function($scope, $http) {
+      const api = 'http://localhost:3002/api/stock';
+      const socket = io('http://localhost:3002');
+
+      $scope.allStocks = [];
+      $scope.watchingStocks = [];
+      $scope.searchQuery = '';
+      $scope.searchResults = [];
+
+      // 连接 socket 接收实时更新
+      socket.on('stocks', function(data) {
+        $scope.$apply(function() {
+          $scope.watchingStocks = data.filter(s => s.isWatching);
+          $scope.allStocks = data;
+        });
+      });
+
+      function loadStocks() {
+        $http.get(api + '/watching').then(res => {
+          $scope.watchingStocks = res.data.filter(s => s.isWatching);
+        });
+        $http.get(api + '/list').then(res => {
+          $scope.allStocks = res.data;
+        });
+      }
+
+      $scope.searchStocks = function() {
+        if (!$scope.searchQuery) {
+          $scope.searchResults = [];
+          return;
+        }
+        $http.get(api + '/search?q=' + $scope.searchQuery).then(res => {
+          $scope.searchResults = res.data;
+        });
+      };
+
+      $scope.toggleWatch = function(stock) {
+        $http.post(api + '/toggle/' + stock.symbol).then(() => {
+          // socket will broadcast update
+        });
+      };
+
+      loadStocks();
+    });
+  </script>
+</body>
+</html>
